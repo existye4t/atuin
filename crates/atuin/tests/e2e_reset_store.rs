@@ -173,6 +173,51 @@ fn wrong_key_without_the_flag_keeps_the_remote(accounts: Accounts) {
 }
 
 #[rstest]
+fn blank_key_without_the_flag_keeps_the_remote(accounts: Accounts) {
+    let Accounts {
+        server,
+        one,
+        one_marker,
+        fresh,
+        ..
+    } = accounts;
+
+    let user = one.user();
+    let pty = on_terminal(&fresh, &["login", "-u", &user, "-p", &user]);
+    pty.wait_for("blank to use existing key file");
+    pty.send_enter();
+    pty.wait_for("blank to log out and cancel");
+    pty.send_enter();
+    let refused = finish(pty).unwrap_err();
+    assert!(refused.contains("atuin login --reset-store"), "`atuin login` said:\n{refused}");
+    assert!(!refused.contains(CONFIRM_PROMPT), "`atuin login` said:\n{refused}");
+    let status = failed(&run_unattended(&fresh, &["status"]));
+    assert!(status.contains(NOT_LOGGED_IN), "`atuin status` on fresh said:\n{status}");
+
+    assert_remote_holds(&server, &one, &key_of(&one), &one_marker);
+}
+
+#[rstest]
+fn blank_key_without_a_key_file_generates_one(accounts: Accounts) {
+    let Accounts { server, one, .. } = accounts;
+    let new = Machine::logged_out(&server);
+    let user = one.user();
+    let args = ["login", "-u", &user, "-p", &user];
+
+    let pty = on_terminal(&new, &args);
+    pty.wait_for("blank to generate a new key");
+    pty.send_enter();
+    pty.wait_for("blank to log out and cancel");
+    pty.send_enter();
+    let refused = finish(pty).unwrap_err();
+    assert!(refused.contains("a new key has been generated"), "`atuin login` said:\n{refused}");
+    assert!(refused.contains("atuin login --reset-store"), "`atuin login` said:\n{refused}");
+
+    let pty = on_terminal(&new, &args);
+    pty.wait_for("blank to use existing key file");
+}
+
+#[rstest]
 fn reset_store_flag_with_the_right_key_keeps_the_remote(accounts: Accounts) {
     let Accounts {
         one,

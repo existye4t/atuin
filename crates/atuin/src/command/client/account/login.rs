@@ -1,4 +1,5 @@
 use std::io::{self, IsTerminal};
+use std::path::Path;
 use std::sync::Arc;
 
 use atuin_client::auth::{self, AuthClient, AuthResponse};
@@ -49,8 +50,7 @@ pub struct Cmd {
 enum ResetStore {
     /// Offer the reset as soon as the server rejects the key.
     Allowed,
-    /// Offer the reset only after an interactive user leaves the key prompt blank, and log out
-    /// otherwise.
+    /// Log out if the server rejects every key that the user gives.
     NotAllowed,
 }
 
@@ -271,7 +271,7 @@ impl Cmd {
         loop {
             let key = match flag_key.take() {
                 Some(key) => key,
-                None => match read_user_input::<SecretString>(&fl!("prompt-key-or-existing")) {
+                None => match read_user_input::<SecretString>(&key_prompt(key_path)) {
                     Some(key) => key,
                     // Stdin is exhausted, so re-prompting would spin forever.
                     None => bail!(fl!("login-no-key-provided")),
@@ -313,6 +313,15 @@ impl Cmd {
                 Err(err) => return Err(err.into()),
             }
         }
+    }
+}
+
+/// The prompt for a key, which says what a blank answer will do with the key file at `key_path`.
+fn key_prompt(key_path: &Path) -> String {
+    if key_path.exists() {
+        fl!("prompt-key-or-existing")
+    } else {
+        fl!("prompt-key-or-generate")
     }
 }
 
@@ -421,8 +430,6 @@ async fn verify_key_against_remote(
     retry: KeyRetry,
     reset: ResetStore,
 ) -> Result<()> {
-    // The local store is encrypted with this key, so a reset uploads with it even after the user
-    // has typed other keys.
     let machine_key = paseto_v4::Key::try_load_from_path(&settings.key_path)
         .context(fl!("login-key-load-failed"))?;
     let mut typed_key = None;
@@ -456,7 +463,7 @@ async fn verify_key_against_remote(
 
         match (reset, retry) {
             (ResetStore::Allowed, _) => {
-                return reset_or_log_out(settings, store, &session, &machine_key).await;
+                return reset_or_log_out(settings, store, &session, key).await;
             }
             (ResetStore::NotAllowed, KeyRetry::Never) => {
                 return Err(logout_wrong_key(settings).await.into());
@@ -467,7 +474,7 @@ async fn verify_key_against_remote(
         userio::log::warn!("login-key-mismatch");
         userio::log::info!("login-key-find-correct");
 
-        match read_user_input::<SecretString>(&fl!("prompt-key-or-reset")) {
+        match read_user_input::<SecretString>(&fl!("prompt-key-or-logout")) {
             Some(input) if !input.expose_secret().is_empty() => {
                 match paseto_v4::Key::try_from_mnemonic(input.expose_secret()) {
                     Ok(candidate) => typed_key = Some(candidate),
@@ -477,9 +484,7 @@ async fn verify_key_against_remote(
                 }
             }
             // A blank line or exhausted stdin both mean that the user doesn't have the key.
-            _ => {
-                return reset_or_log_out(settings, store, &session, &machine_key).await;
-            }
+            _ => return Err(logout_wrong_key(settings).await.into()),
         }
     }
 }
