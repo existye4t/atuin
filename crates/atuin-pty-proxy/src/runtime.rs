@@ -33,7 +33,7 @@ use crate::title::TerminalTitle;
 ///
 /// * 1: Initial version. Expects OSC 133 escape sequences.
 /// * 2: Switched from OSC 133 to OSC 18188735.
-const PROTOCOL_VERSION: &str = "2";
+pub const PROTOCOL_VERSION: &str = "2";
 
 /// How often to update the socket's modification time so it doesn't get automatically deleted by
 /// temporary file cleaners.
@@ -394,7 +394,7 @@ impl Stdout {
 
 /// Spawn a task that periodically updates the socket's modification time so it doesn't get
 /// automatically deleted by temporary file cleaners.
-fn spawn_socket_updater(path: PathBuf) -> tokio::task::JoinHandle<()> {
+pub fn spawn_socket_updater(path: PathBuf) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(SOCKET_KEEPALIVE_INTERVAL).await;

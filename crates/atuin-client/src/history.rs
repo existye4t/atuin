@@ -4,6 +4,7 @@ use atuin_common::filter::OrFilter;
 use atuin_common::rmp::decode::{self, Bytes, DecodeError};
 use atuin_common::rmp::encode::{self, ByteBuf, EncodeError};
 use atuin_common::secrets::contains_secret;
+use atuin_common::string::NonNulStr;
 use atuin_common::time::TimestampExt;
 use atuin_common::utils::{normalize_optional_string, uuid_v7};
 use atuin_domain::record::{CmdOrigin, DecryptedData, UNKNOWN_USER};
@@ -129,6 +130,14 @@ impl From<&str> for AuthorPattern {
 pub fn all_user_author_filter() -> OrFilter<&'static [AuthorPattern]> {
     static FILTER: LazyLock<OrFilter<Vec<AuthorPattern>>> = LazyLock::new(|| {
         OrFilter::from_list(vec![AuthorPattern::AllUser]).expect("the vector is not empty")
+    });
+    FILTER.as_slice_filter()
+}
+
+/// An author filter that only allows agent commands (i.e., [`AuthorPattern::AllAgent`]).
+pub fn all_agent_author_filter() -> OrFilter<&'static [AuthorPattern]> {
+    static FILTER: LazyLock<OrFilter<Vec<AuthorPattern>>> = LazyLock::new(|| {
+        OrFilter::from_list(vec![AuthorPattern::AllAgent]).expect("the vector is not empty")
     });
     FILTER.as_slice_filter()
 }
@@ -411,6 +420,13 @@ pub struct HistoryStats {
     pub duration_over_time: Vec<(String, i64)>,
 }
 
+/// The first command that an agent ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstAgentCommand {
+    pub author: String,
+    pub at: Timestamp,
+}
+
 /// How often a command ran, and when it first and last did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandRuns {
@@ -494,6 +510,15 @@ impl History {
             shell,
             author_kind,
         }
+    }
+
+    /// Whether the exit code, duration and directory all have the defaults that an importer gives
+    /// a command whose shell history didn't record them.
+    #[must_use]
+    pub fn has_import_defaults(&self) -> bool {
+        self.exit == HistoryImported::DEFAULT_EXIT
+            && self.duration == HistoryImported::DEFAULT_DURATION
+            && self.cwd == HistoryImported::UNKNOWN_CWD
     }
 
     /// Whether an AI agent, rather than a human, ran this command.
@@ -808,11 +833,85 @@ impl History {
 
     #[must_use]
     pub fn should_save(&self, settings: &Settings) -> bool {
+        self.should_save_with(settings, settings.secrets_filter)
+    }
+
+    #[must_use]
+    fn should_save_with(&self, settings: &Settings, secrets_filter: bool) -> bool {
         !(self.command.starts_with(' ')
             || self.command.is_empty()
             || settings.history_filter.is_match(&self.command)
             || settings.cwd_filter.is_match(&self.cwd)
-            || (settings.secrets_filter && contains_secret(&self.command)))
+            || (secrets_filter && contains_secret(&self.command)))
+    }
+
+    /// Normalize `self.command` for storage (per `settings.strip_trailing_whitespace`) and return
+    /// whether this entry should be saved according to `settings`.
+    ///
+    /// Drops commands containing a NUL byte, empty commands, leading-space commands, and anything
+    /// excluded by `history_filter`, `cwd_filter`, or `secrets_filter`.
+    #[must_use]
+    pub fn prepare_for_storage(&mut self, settings: &Settings) -> bool {
+        self.prepare_for_storage_with(
+            settings,
+            settings.secrets_filter,
+            settings.strip_trailing_whitespace,
+        )
+    }
+
+    /// Like [`Self::prepare_for_storage`], with explicit overrides for `secrets_filter` and
+    /// `strip_trailing_whitespace` (e.g. from an invoking shell whose environment differs from
+    /// the daemon's).
+    #[must_use]
+    pub fn prepare_for_storage_with(
+        &mut self,
+        settings: &Settings,
+        secrets_filter: bool,
+        strip_trailing_whitespace: bool,
+    ) -> bool {
+        let normalized_len =
+            normalize_command_for_storage_with(&self.command, strip_trailing_whitespace).len();
+        if normalized_len != self.command.len() {
+            self.command.truncate(normalized_len);
+        }
+
+        // A command containing a NUL byte could never have been executed by a shell
+        // (argv entries are C strings), so it can only come from a broken caller such
+        // as an agent hook. Drop it rather than committing garbage to history.
+        if let Err(err) = NonNulStr::new(&self.command) {
+            tracing::debug!("dropping command containing a NUL byte at index {}", err.index);
+            return false;
+        }
+
+        self.should_save_with(settings, secrets_filter)
+    }
+}
+
+/// Strip unescaped trailing spaces and tabs from `command` when `settings.strip_trailing_whitespace`
+/// is enabled.
+#[must_use]
+pub fn normalize_command_for_storage<'a>(command: &'a str, settings: &Settings) -> &'a str {
+    normalize_command_for_storage_with(command, settings.strip_trailing_whitespace)
+}
+
+#[must_use]
+fn normalize_command_for_storage_with(command: &str, strip_trailing_whitespace: bool) -> &str {
+    if !strip_trailing_whitespace {
+        return command;
+    }
+
+    let trimmed = command.trim_end_matches([' ', '\t']);
+    if trimmed.len() == command.len() {
+        return command;
+    }
+
+    let trailing_backslashes =
+        trimmed.as_bytes().iter().rev().take_while(|&&byte| byte == b'\\').count();
+
+    if trailing_backslashes % 2 == 1 {
+        command
+    } else {
+        trimmed
     }
 }
 
@@ -1221,5 +1320,29 @@ mod tests {
     )]
     fn serializes_to_json(#[case] history: History, #[case] expected: serde_json::Value) {
         assert_eq!(serde_json::to_value(&history).unwrap(), expected);
+    }
+
+    /// A command has the import defaults only if its exit code, duration and directory all have
+    /// them.
+    #[rstest]
+    #[case::imported(-1, -1, "unknown", true)]
+    #[case::recorded_exit(0, -1, "unknown", false)]
+    #[case::recorded_duration(-1, 5_000_000_000, "unknown", false)]
+    #[case::known_directory(-1, -1, "/home/u", false)]
+    fn import_defaults(
+        #[case] exit: i64,
+        #[case] duration: i64,
+        #[case] cwd: &str,
+        #[case] expected: bool,
+    ) {
+        let history: History = History::import()
+            .timestamp(Timestamp::now())
+            .command("ls")
+            .cwd(cwd)
+            .exit(exit)
+            .duration(duration)
+            .build()
+            .into();
+        assert_eq!(history.has_import_defaults(), expected);
     }
 }
