@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, io};
 
-use atuin_client::lua_config::{Config, ConfigFile, OrgSlug, Orgs};
+use atuin_client::lua_config::{Config, ConfigFile, OrgSlug, Orgs, SharedWith};
 use atuin_common::dirs;
 use atuin_common::path::AbsPathBuf;
 use clap::{Args, Subcommand, ValueEnum};
@@ -84,12 +84,11 @@ impl OrgsCmd {
             .wrap_err_with(|| format!("failed to resolve {}", dir.display()))?
             .normalize_lexically();
         let home = dirs::try_atuin_home().ok().map(PathBuf::from);
-        let file = ConfigFile::sharing(&dir, home.as_deref())?;
+        let shared = SharedWith::lookup(&dir, home.as_deref())?;
         let sharing = Sharing {
-            config: file.as_ref().map(|file| file.path().to_owned()),
-            orgs: file
-                .and_then(|file| file.into_config().orgs)
-                .map(|orgs| orgs.iter().map(ToString::to_string).collect())
+            config: shared.as_ref().map(|shared| shared.path().to_owned()),
+            orgs: shared
+                .map(|shared| shared.orgs().iter().map(ToString::to_string).collect())
                 .unwrap_or_default(),
         };
 

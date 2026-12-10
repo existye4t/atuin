@@ -1,8 +1,7 @@
 //! Which organizations a thread is shared with by configuration, and what goes up at all.
 //!
-//! A directory's are the `orgs` of the nearest config file at or above it (see
-//! [`atuin_client::lua_config`]), else of the user's own. A share holds the whole thread, so a
-//! thread's are those every directory it ran in has in common.
+//! A directory's are those of the first config file to decide (see [`SharedWith::lookup`]). A
+//! share holds the whole thread, so a thread's are those every directory it ran in has in common.
 //!
 //! A thread goes up only if each config file covering it lets it, by its `upload`: every project's
 //! at and above where it started, and the user's own. A project's file comes with whatever the user
@@ -12,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use atuin_client::lua_config::{ConfigFile, LoadError, OrgSlug, RuleName, Subject, Thread, Upload};
+use atuin_client::lua_config::{LoadError, OrgSlug, RuleName, SharedWith, Subject, Thread, Upload};
 use thiserror::Error;
 use tokio::task::JoinError;
 
@@ -76,13 +75,10 @@ impl Configs {
         }
     }
 
-    /// Get the orgs configured for `dir` via [`ConfigFile::sharing`].
+    /// The orgs that [`SharedWith::lookup`] finds for `dir`.
     fn nearest(&self, dir: &Path) -> Result<Vec<OrgSlug>, LoadError> {
-        let file = ConfigFile::sharing(dir, self.atuin_home.as_deref())?;
-        Ok(file
-            .and_then(|file| file.into_config().orgs)
-            .map(|orgs| orgs.to_vec())
-            .unwrap_or_default())
+        let shared = SharedWith::lookup(dir, self.atuin_home.as_deref())?;
+        Ok(shared.map(|shared| shared.into_orgs().to_vec()).unwrap_or_default())
     }
 
     /// Those [`Self::nearest`] gives every one of `dirs`.

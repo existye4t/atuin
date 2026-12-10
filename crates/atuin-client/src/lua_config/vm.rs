@@ -8,8 +8,9 @@ use mlua::{Function, Lua, LuaOptions, LuaSerdeExt as _, StdLib, Table, Value, Vm
 use serde::Deserialize;
 
 use super::header::Version;
+use super::sharing::OrgsFunction;
 use super::upload::{Rules, Upload};
-use super::{Config, ConfigFile, LoadError, Script};
+use super::{Config, ConfigFile, Evaluated, LoadError, Script};
 
 /// The globals a config file sees, beside `atuin`
 const GLOBALS: [&str; 19] = [
@@ -23,6 +24,10 @@ const MEMORY_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 
 /// The longest a file may run: one runs in microseconds, so this only stops one that never ends.
 const TIME_LIMIT: Duration = Duration::from_millis(500);
+
+/// The longest one call of a file's function may run: a function compares a few strings, so this
+/// only stops one that never ends, without holding up the capture that asks it for long.
+pub(super) const CALL_TIME_LIMIT: Duration = Duration::from_millis(50);
 
 /// The `atuin` global, as a file leaves it.
 #[derive(Deserialize)]
@@ -79,9 +84,9 @@ impl Vm {
         })
     }
 
-    /// Runs the script and reads the config it sets as `atuin.config`, and its `upload`, which
-    /// keeps the VM to run its functions in.
-    pub fn eval(self) -> Result<(ConfigFile, Upload), LoadError> {
+    /// Runs the script and reads the config it sets as `atuin.config`, and its functions, which
+    /// keep the VM to run in.
+    pub fn eval(self) -> Result<Evaluated, LoadError> {
         limit_to(&self.lua, TIME_LIMIT);
         if let Err(source) = self.chunk.call::<()>(()) {
             return Err(LoadError::Run {
@@ -91,16 +96,17 @@ impl Vm {
         }
 
         let read = self.env.raw_get("atuin").and_then(|atuin: Value| {
-            Rules::read_beside(atuin, |rest| self.lua.from_value::<AtuinGlobal>(rest))
+            Functions::read_beside(atuin, |rest| self.lua.from_value::<AtuinGlobal>(rest))
         });
         match read {
-            Ok((AtuinGlobal { config }, rules)) => Ok((
-                ConfigFile {
+            Ok((AtuinGlobal { config }, Functions { upload, orgs })) => Ok(Evaluated {
+                file: ConfigFile {
                     path: self.path.clone(),
                     config,
                 },
-                Upload::new(self.path, self.lua, rules),
-            )),
+                orgs: orgs.map(|orgs| OrgsFunction::new(self.lua.clone(), orgs)),
+                upload: Upload::new(self.path, self.lua, upload),
+            }),
             Err(source) => Err(LoadError::Invalid {
                 path: self.path,
                 source,
@@ -117,6 +123,52 @@ impl Vm {
 
         env.raw_set("atuin", lua.create_table()?)?;
         Ok(env)
+    }
+}
+
+/// What a file's config holds that serde can't read: its `upload`, and its `orgs` when that's a
+/// function.
+struct Functions {
+    upload: Rules,
+    orgs: Option<Function>,
+}
+
+impl Functions {
+    /// Reads the functions of `atuin.config`, where `atuin` is the `atuin` global as a file left
+    /// it, and the rest of `atuin` with `rest`, which serde does and can't for a function.
+    ///
+    /// They are out of `atuin.config` while `rest` runs, and back after, as the file's functions
+    /// may read them. An `atuin` that isn't a table, or whose `config` isn't, has none, and fails
+    /// `rest` instead.
+    fn read_beside<T>(
+        atuin: Value,
+        rest: impl FnOnce(Value) -> mlua::Result<T>,
+    ) -> mlua::Result<(T, Self)> {
+        let config = match &atuin {
+            Value::Table(atuin) => atuin.raw_get::<Value>("config")?,
+            _ => Value::Nil,
+        };
+        let Value::Table(config) = config else {
+            let functions = Self {
+                upload: Rules::default(),
+                orgs: None,
+            };
+            return Ok((rest(atuin)?, functions));
+        };
+        let upload = config.raw_get::<Value>("upload")?;
+        // A list of orgs stays for serde, which bounds it as it copies it.
+        let orgs = config.raw_get::<Value>("orgs")?.as_function().cloned();
+        config.raw_set("upload", Value::Nil)?;
+        if orgs.is_some() {
+            config.raw_set("orgs", Value::Nil)?;
+        }
+        let read = rest(atuin);
+        config.raw_set("upload", upload.clone())?;
+        if let Some(orgs) = &orgs {
+            config.raw_set("orgs", orgs.clone())?;
+        }
+        let upload = Rules::read(upload)?;
+        Ok((read?, Self { upload, orgs }))
     }
 }
 
@@ -151,8 +203,7 @@ mod tests {
     }
 
     fn run(source: &str) -> Result<Config, LoadError> {
-        let (file, _) = Vm::load(script(source))?.eval()?;
-        Ok(file.config)
+        Ok(Vm::load(script(source))?.eval()?.file.config)
     }
 
     /// A project's file comes with a repository someone else wrote, so it gets nothing that reaches

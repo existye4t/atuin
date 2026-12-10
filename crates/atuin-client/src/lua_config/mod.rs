@@ -5,8 +5,9 @@
 //!
 //! A file sets its config, as `atuin.config = { orgs = { "acme" } }`, which [`Config`] reads and
 //! [`TYPES`] declares for an editor. A key it doesn't know fails the file, as a typo may be what
-//! keeps a project's threads to itself. Its `upload` may hold functions, which serde can't read, so
-//! [`Upload`] reads it apart, and runs them in the file's VM.
+//! keeps a project's threads to itself. Its `upload` may hold functions, and its `orgs` may be
+//! one, which serde can't read. So they're read apart, and run in the file's VM: by [`Upload`]
+//! and by [`SharedWith`].
 //!
 //! A project's file comes with whatever repository the user cloned, and runs with no prompt, so
 //! each file runs in a Luau VM of its own that can build a table and nothing else: no files, no
@@ -14,6 +15,7 @@
 
 mod header;
 mod orgs;
+mod sharing;
 mod upload;
 mod vm;
 
@@ -27,6 +29,8 @@ use thiserror::Error;
 use self::header::Header;
 pub use self::header::HeaderError;
 pub use self::orgs::{OrgSlug, OrgSlugError, Orgs, TooManyOrgs};
+use self::sharing::OrgsFunction;
+pub use self::sharing::SharedWith;
 pub use self::upload::{RuleName, Subject, Thread, Upload};
 use self::vm::Vm;
 
@@ -47,7 +51,8 @@ pub struct Config {
     /// The organizations that own the project, with whose members the threads started at or under
     /// the file's directory are shared.
     ///
-    /// If a user is not a member of an org, atuin will skip uploading anything.
+    /// If a user is not a member of an org, atuin will skip uploading anything. A file whose `orgs`
+    /// is a function has none here: [`SharedWith::lookup`] runs it.
     pub orgs: Option<Orgs>,
 }
 
@@ -108,29 +113,13 @@ impl ConfigFile {
     /// **Blocks** on the disk, for as long as a network mount under `dir` hangs, and runs the file,
     /// so call it off the async runtime.
     pub fn in_dir(dir: &Path) -> Result<Option<Self>, LoadError> {
-        Ok(run(dir)?.map(|(file, _)| file))
+        Ok(Evaluated::in_dir(dir)?.map(|evaluated| evaluated.file))
     }
 
     /// The config files of the projects at and above `dir`, the nearest first, each run as it's
     /// reached. Blocks as [`ConfigFile::in_dir`] does.
     pub fn projects(dir: &Path) -> impl Iterator<Item = Result<Self, LoadError>> {
         dir.ancestors().filter_map(|ancestor| Self::in_dir(ancestor).transpose())
-    }
-
-    /// Find the nearest config file that sets `orgs` for `dir`.
-    ///
-    /// Searches `dir`, its ancestors, and then `atuin_home`, returning [`None`] if none sets
-    /// `orgs`. Fails if any config encountered cannot be loaded. **Blocks** on disk I/O like
-    /// [`ConfigFile::in_dir`].
-    pub fn sharing(dir: &Path, atuin_home: Option<&Path>) -> Result<Option<Self>, LoadError> {
-        let users = atuin_home.into_iter().filter_map(|home| Self::in_dir(home).transpose());
-        for file in Self::projects(dir).chain(users) {
-            let file = file?;
-            if file.config.orgs.is_some() {
-                return Ok(Some(file));
-            }
-        }
-        Ok(None)
     }
 
     #[must_use]
@@ -149,12 +138,30 @@ impl ConfigFile {
     }
 }
 
-/// Runs the config file in `dir`, if it has one.
-fn run(dir: &Path) -> Result<Option<(ConfigFile, Upload)>, LoadError> {
-    let Some(source) = Source::in_dir(dir)? else {
-        return Ok(None);
-    };
-    Vm::load(source.into_script()?)?.eval().map(Some)
+/// A config file once it has run: the config it sets, and its functions with the VM they run in.
+///
+/// It holds the VM, which can't leave the thread it was made on.
+#[derive(Debug)]
+struct Evaluated {
+    file: ConfigFile,
+    upload: Upload,
+    orgs: Option<OrgsFunction>,
+}
+
+impl Evaluated {
+    /// Runs the config file in `dir`, if it has one.
+    fn in_dir(dir: &Path) -> Result<Option<Self>, LoadError> {
+        let Some(source) = Source::in_dir(dir)? else {
+            return Ok(None);
+        };
+        Vm::load(source.into_script()?)?.eval().map(Some)
+    }
+
+    /// Runs the config files of the projects at and above `dir`, the nearest first, each as it's
+    /// reached.
+    fn projects(dir: &Path) -> impl Iterator<Item = Result<Self, LoadError>> {
+        dir.ancestors().filter_map(|ancestor| Self::in_dir(ancestor).transpose())
+    }
 }
 
 #[derive(Debug, Error)]
@@ -198,6 +205,12 @@ pub enum LoadError {
         #[source]
         source: mlua::Error,
     },
+    #[error("`orgs` of {} failed", path.display())]
+    Orgs {
+        path: PathBuf,
+        #[source]
+        source: mlua::Error,
+    },
 }
 
 #[derive(Debug, Error)]
@@ -227,7 +240,8 @@ impl LoadError {
             | Self::Header { path, .. }
             | Self::Run { path, .. }
             | Self::Invalid { path, .. }
-            | Self::Rule { path, .. } => path,
+            | Self::Rule { path, .. }
+            | Self::Orgs { path, .. } => path,
         }
     }
 }
