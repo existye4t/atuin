@@ -472,7 +472,7 @@ async fn handle_daemon_start(settings: &Settings, h: History) -> Result<Option<H
 }
 
 #[allow(unused_variables)]
-#[instrument(level = "trace", skip_all, fields(id = %id, exit, duration = ?duration), err)]
+#[instrument(level = "trace", skip_all, fields(id = %id, exit, duration = ?duration), err(level = "debug"))]
 async fn handle_end(
     db: &Sqlite,
     store: SqliteStore,
@@ -601,7 +601,7 @@ pub(super) async fn start_history_entry(
     Ok(Some(h.id))
 }
 
-#[instrument(level = "trace", skip_all, fields(id = %id, exit, duration = ?duration), err)]
+#[instrument(level = "trace", skip_all, fields(id = %id, exit, duration = ?duration), err(level = "debug"))]
 pub(super) async fn end_history_entry(
     settings: &Arc<Settings>,
     id: HistoryId,
@@ -637,7 +637,7 @@ pub(super) async fn end_history_entry(
 /// Drop the entry [`start_history_entry`] opened, for a command whose end will never be known. Like
 /// an entry [`end_history_entry`] drops for failing when `store_failed` is off, it was never
 /// stored, so there is nothing to sync.
-#[instrument(level = "trace", skip_all, fields(id = %id), err)]
+#[instrument(level = "trace", skip_all, fields(id = %id), err(level = "debug"))]
 pub(super) async fn cancel_history_entry(settings: &Settings, id: HistoryId) -> Result<()> {
     // `history start` may have saved it locally, when the daemon couldn't take it.
     #[cfg(feature = "daemon")]
