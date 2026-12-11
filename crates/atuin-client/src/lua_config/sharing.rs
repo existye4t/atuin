@@ -24,7 +24,7 @@ use mlua::{Function, Lua, LuaSerdeExt as _, Value};
 use serde::Serialize;
 use thiserror::Error;
 
-use super::{ConfigFile, Evaluated, LoadError, Orgs, vm};
+use super::{ConfigFile, Evaluated, LoadError, MAX_PATH_BYTES, Orgs, vm};
 
 /// Who a directory's threads are shared with, and the config file that decided it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +150,10 @@ impl OrgsFunction {
             // A list goes through the same bounds as one the file sets, as serde copies it.
             orgs @ Value::Table(_) => Ok(Answer::Orgs(self.lua.from_value(orgs)?)),
             Value::String(sent_to) => {
+                let len = sent_to.as_bytes().len();
+                if len > MAX_PATH_BYTES {
+                    return Err(mlua::Error::external(OrgsError::TooLong(len)));
+                }
                 let sent_to = AbsPathBuf::new(&*sent_to.to_str()?)
                     .map_err(|err| mlua::Error::external(OrgsError::Relative(err)))?;
                 Ok(Answer::Dir(sent_to.normalize_lexically().into_path_buf()))
@@ -171,6 +175,8 @@ enum OrgsError {
     NotAnAnswer(&'static str),
     #[error("the function returned a relative directory")]
     Relative(#[source] NotAbsoluteError),
+    #[error("the function returned a directory of {0} bytes; one is at most {MAX_PATH_BYTES}")]
+    TooLong(usize),
     #[error(
         "the function sent the lookup on to {}, but a lookup follows one directory and a function \
          already sent it here",
@@ -383,6 +389,9 @@ end }"#;
     #[case::returns_a_boolean("function() return true end")]
     #[case::returns_a_number("function() return 1 end")]
     #[case::returns_a_relative_directory(r#"function() return "main" end"#)]
+    #[case::returns_a_directory_too_long_to_exist(
+        r#"function() return "/" .. string.rep("x/", 500000) end"#
+    )]
     #[case::returns_a_slug_that_isnt_one(r#"function() return { "ac me" } end"#)]
     #[case::runs_forever("function() while true do end end")]
     fn a_function_that_cant_answer_fails(#[case] function: &str) {

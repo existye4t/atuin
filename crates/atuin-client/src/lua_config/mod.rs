@@ -43,6 +43,11 @@ const FILE_NAMES: [&str; 2] = ["atuin.lua", ".atuin.lua"];
 /// The longest file read: a config is a few tables, and the file is read whole before it runs.
 const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
 
+/// The longest path a file may hand atuin to look up. Looking a path up walks its ancestors and
+/// copies each one, which a Lua time limit can't stop, so this bounds the walk. It's Linux's
+/// `PATH_MAX`, past which the OS resolves no path, so no real directory is longer.
+const MAX_PATH_BYTES: usize = 4096;
+
 /// The Luau types of a config file, for an editor's language server: `atuin config types` prints
 /// them.
 pub const TYPES: &str = include_str!("atuin.d.luau");

@@ -11,7 +11,7 @@ use atuin_common::utils::{git_checkout_root, in_git_repo};
 use mlua::{Lua, Table, UserData, UserDataMethods};
 use thiserror::Error;
 
-use super::ModuleTypes;
+use super::{MAX_PATH_BYTES, ModuleTypes};
 
 /// The `@atuinsh/git` module.
 pub(super) struct Git;
@@ -51,6 +51,10 @@ struct Repo {
 impl Repo {
     /// The checkout that holds `path`, which needn't exist, if one does.
     fn holding(path: PathBuf) -> Result<Option<Self>, GitError> {
+        let len = path.as_os_str().len();
+        if len > MAX_PATH_BYTES {
+            return Err(GitError::TooLong(len));
+        }
         let path = AbsPathBuf::new(path)
             .map_err(|err| GitError::Relative(err.into_path_buf()))?
             .normalize_lexically();
@@ -77,6 +81,8 @@ impl UserData for Repo {
 enum GitError {
     #[error("git.repo takes an absolute path, such as `ctx.dir`, and was given {0:?}")]
     Relative(PathBuf),
+    #[error("git.repo takes a path of at most {MAX_PATH_BYTES} bytes, and was given one of {0}")]
+    TooLong(usize),
 }
 
 /// Checkouts as git leaves them on disk, for tests.
@@ -187,6 +193,19 @@ return repo:root(), repo:main_worktree()",
         let module = Git::module(&lua).expect("the module");
 
         assert_eq!(keys(declared), keys(module));
+    }
+
+    /// Looking a path up walks every ancestor, so one past what the OS resolves fails at once.
+    #[rstest]
+    #[case::at_the_limit(MAX_PATH_BYTES, true)]
+    #[case::past_it(MAX_PATH_BYTES + 1, false)]
+    #[case::far_past_it(1_000_000, false)]
+    fn a_path_too_long_to_exist_fails(#[case] len: usize, #[case] looked_up: bool) {
+        let path = PathBuf::from(format!("/{}", "x/".repeat(len / 2)).get(..len).expect("ascii"));
+
+        let repo = Checkouts::repo(&path);
+
+        assert_eq!(repo.is_ok(), looked_up, "{repo:?}");
     }
 
     /// A relative path would be relative to wherever the daemon runs.
