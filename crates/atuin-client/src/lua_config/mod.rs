@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use thiserror::Error;
 
+use self::git::Git;
 use self::header::Header;
 pub use self::header::HeaderError;
 pub use self::orgs::{OrgSlug, OrgSlugError, Orgs, TooManyOrgs};
@@ -45,6 +46,30 @@ const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
 /// The Luau types of a config file, for an editor's language server: `atuin config types` prints
 /// them.
 pub const TYPES: &str = include_str!("atuin.d.luau");
+
+/// The alias a config file requires atuin's modules by: the `atuinsh` of `@atuinsh/git`.
+pub const MODULE_ALIAS: &str = "atuinsh";
+
+/// The Luau types of each module a config file may require, for an editor's language server.
+/// `atuin config types DIR` writes them to `DIR`, which a `.luaurc` then names as [`MODULE_ALIAS`].
+pub const MODULE_TYPES: [ModuleTypes; 1] = [Git::TYPES];
+
+/// The Luau types of a module a config file may require.
+#[derive(Debug, Clone, Copy)]
+pub struct ModuleTypes {
+    /// The module's name under [`MODULE_ALIAS`], as `git`.
+    pub name: &'static str,
+    /// A Luau module that declares the module's types.
+    pub source: &'static str,
+}
+
+impl ModuleTypes {
+    /// The file an editor reads the types from, in the directory [`MODULE_ALIAS`] names: `git.luau`.
+    #[must_use]
+    pub fn file_name(&self) -> String {
+        format!("{}.luau", self.name)
+    }
+}
 
 /// The configuration a user can set.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]

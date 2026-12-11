@@ -54,7 +54,8 @@ type AtuinConfig = {
 	--- ```
 	---
 	--- `git.repo(dir)` is the checkout that holds the absolute `dir`, or `nil`. Its `main_worktree()`
-	--- is the checkout a linked worktree was added from, or the checkout itself.
+	--- is the checkout a linked worktree was added from, or the checkout itself. `atuin config types
+	--- DIR` writes the module's types for your editor.
 	orgs: Orgs?,
   --- Configure what you want to be uploaded.
 	upload: {

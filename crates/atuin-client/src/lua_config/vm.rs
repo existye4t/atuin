@@ -205,8 +205,8 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::lua_config::Config;
     use crate::lua_config::header::Header;
+    use crate::lua_config::{Config, MODULE_ALIAS, MODULE_TYPES};
 
     fn script(bytes: impl Into<Vec<u8>>) -> Script {
         Script {
@@ -312,6 +312,20 @@ mod tests {
         let err = run(&format!("{require} atuin.config = {{}}")).expect_err("no module");
 
         assert!(matches!(err, LoadError::Run { .. }), "{err:?}");
+    }
+
+    /// `atuin config types` names each module's types as `@atuinsh/<name>` for an editor, which
+    /// is how a file requires the module.
+    #[rstest]
+    fn a_file_requires_each_module_by_the_name_its_types_have() {
+        let requires: Vec<String> = MODULE_TYPES
+            .iter()
+            .map(|module| format!(r#"require("@{MODULE_ALIAS}/{}")"#, module.name))
+            .collect();
+
+        let config = run(&format!("{} atuin.config = {{}}", requires.join(" ")));
+
+        assert!(config.is_ok(), "{config:?}");
     }
 
     #[rstest]

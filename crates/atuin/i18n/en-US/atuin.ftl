@@ -150,9 +150,13 @@ cmd-config-types = Print the Luau types of atuin.lua and .atuin.lua config files
         Print the Luau types of atuin.lua and .atuin.lua config files, for your editor. The types
         are for files that start with `-- atuin:version=1`.
 
-        Save the output, say as ~/.atuin/atuin.d.luau, and list it in luau-lsp's
-        `luau-lsp.types.definitionFiles` setting. The table a config file assigns to
-        `atuin.config` then checks and completes as you write it.
+        Given a directory, write the types there instead, with those of the modules a config file
+        may require, such as `@atuinsh/git`. Then print the luau-lsp settings that read them, so
+        that a config file checks and completes as you write it.
+arg-config-types-dir = The directory to write the types to, which is created if it's missing
+config-types-written = Wrote the types to { $dir }: { $files }.
+config-types-settings = For luau-lsp, add the definitions to your editor's settings:
+config-types-luaurc = Then add this alias to a .luaurc at or above your config files, such as one in your home directory, so that `require("@atuinsh/git")` resolves:
 cmd-workspace = Set up the .atuin.lua config file of a project
 cmd-workspace-init = Create a .atuin.lua workspace config file in the current directory
     .long =

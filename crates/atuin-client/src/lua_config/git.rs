@@ -11,12 +11,20 @@ use atuin_common::utils::{git_checkout_root, in_git_repo};
 use mlua::{Lua, Table, UserData, UserDataMethods};
 use thiserror::Error;
 
+use super::ModuleTypes;
+
 /// The `@atuinsh/git` module.
 pub(super) struct Git;
 
 impl Git {
     /// The name a file requires the module by.
     pub(super) const NAME: &str = "@atuinsh/git";
+
+    /// The module's types, for an editor.
+    pub(super) const TYPES: ModuleTypes = ModuleTypes {
+        name: "git",
+        source: include_str!("git.luau"),
+    };
 
     /// The module's table, which a file can't change.
     pub(super) fn module(lua: &Lua) -> mlua::Result<Table> {
@@ -162,6 +170,23 @@ return repo:root(), repo:main_worktree()",
 
         let expected = expected.map(|(root, main)| (checkouts.path(root), checkouts.path(main)));
         assert_eq!(repo, expected);
+    }
+
+    /// An editor checks a file against the types, so they declare each of the module's functions.
+    #[rstest]
+    fn the_types_declare_the_modules_functions() {
+        let lua = Lua::new();
+        let keys = |table: Table| {
+            let mut keys: Vec<String> =
+                table.pairs::<String, mlua::Value>().map(|pair| pair.expect("a pair").0).collect();
+            keys.sort_unstable();
+            keys
+        };
+
+        let declared = lua.load(Git::TYPES.source).eval::<Table>().expect("the types run");
+        let module = Git::module(&lua).expect("the module");
+
+        assert_eq!(keys(declared), keys(module));
     }
 
     /// A relative path would be relative to wherever the daemon runs.
