@@ -36,8 +36,8 @@ type AtuinConfig = {
 	---
 	--- A function decides for each directory. It may return a directory instead, to take the orgs
 	--- that the projects' files at and above that directory set. The lookup follows one directory,
-	--- and never reaches your own file from there. A function that returns the directory it's asked
-	--- about leaves it to the next file, as `nil` does.
+	--- and never reaches your own file from there. When no file there decides, or the function
+	--- returns the directory it's asked about, the next file decides, as it would after `nil`.
 	---
 	--- For example, a file can share each git worktree's threads as its main checkout's are,
 	--- wherever the worktree is:

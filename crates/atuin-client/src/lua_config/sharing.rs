@@ -5,11 +5,14 @@
 //! that returns one. The function may return `nil` instead, which leaves it to the next file.
 //!
 //! The function may also return a directory, which sends the lookup to the projects' files at and
-//! above that directory. The lookup never goes on to the user's own file from there, as that file
-//! may be what sent it. A lookup follows one directory, so a file there that sends it on again
-//! fails. A function that returns the directory it's asked about leaves it to the next file, as the
-//! lookup is already there. For example, a function that sends each checkout to its main worktree
-//! leaves the lookup that reaches the main worktree to the next file.
+//! above that directory. If none of them decides, the lookup goes on to the file after the one that
+//! sent it, as it would after `nil`: a directory that sets nothing changes nothing. The files the
+//! lookup was sent to never include the user's own, as that file may be what sent it. A lookup
+//! follows one directory, so a file there that sends it on again fails.
+//!
+//! A function that returns the directory it's asked about leaves it to the next file, as the lookup
+//! is already there. For example, a function that sends each checkout to its main worktree leaves
+//! the lookup that reaches the main worktree to the next file.
 //!
 //! A function runs in the VM its file ran in, under the same memory limit and a time limit of its
 //! own.
@@ -290,6 +293,15 @@ end }"#;
         &[("home/atuin.lua", WORKTREES_TO_MAIN), ("projects/main/atuin.lua", "atuin.config = {}")],
         "worktrees/feature",
         None
+    )]
+    #[case::a_directory_where_nothing_decides_leaves_it_to_the_next_file(
+        &[
+            ("home/atuin.lua", USERS),
+            ("projects/worktrees/atuin.lua", WORKTREES_TO_MAIN),
+            ("projects/main/atuin.lua", "atuin.config = {}"),
+        ],
+        "worktrees/feature",
+        Some(&["user-org"][..])
     )]
     #[case::a_directory_never_reaches_the_users_own_file(
         &[("home/atuin.lua", SENDS_TO_ITS_PARENT)],
