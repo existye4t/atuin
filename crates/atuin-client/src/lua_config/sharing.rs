@@ -7,7 +7,9 @@
 //! The function may also return a directory, which sends the lookup to the projects' files at and
 //! above that directory. The lookup never goes on to the user's own file from there, as that file
 //! may be what sent it. A lookup follows one directory, so a file there that sends it on again
-//! fails.
+//! fails. A function that returns the directory it's asked about leaves it to the next file, as the
+//! lookup is already there. For example, a function that sends each checkout to its main worktree
+//! leaves the lookup that reaches the main worktree to the next file.
 //!
 //! A function runs in the VM its file ran in, under the same memory limit and a time limit of its
 //! own.
@@ -74,6 +76,7 @@ impl SharedWith {
         match (answer, hop) {
             (Answer::Orgs(orgs), _) => Ok(Some(Self { path, orgs })),
             (Answer::Undecided, _) => Ok(None),
+            (Answer::Dir(sent_to), _) if sent_to == dir => Ok(None),
             (Answer::Dir(sent_to), Hop::Asked) => {
                 Self::first(Evaluated::projects(&sent_to), &sent_to, Hop::Sent)
             }
@@ -166,8 +169,8 @@ enum OrgsError {
     #[error("the function returned a relative directory")]
     Relative(#[source] NotAbsoluteError),
     #[error(
-        "the function sent the lookup on to {}, but a lookup follows one directory and another \
-         file's function already sent it here",
+        "the function sent the lookup on to {}, but a lookup follows one directory and a function \
+         already sent it here",
         .0.display()
     )]
     SentOn(PathBuf),
@@ -200,6 +203,15 @@ end }"#;
 
     /// Sends every lookup to the directory it's asked about.
     const SENDS_TO_ITSELF: &str = r"atuin.config = { orgs = function(ctx) return ctx.dir end }";
+
+    /// Sends every lookup under `projects` to `elsewhere/main`, beside `projects`.
+    const SENDS_ELSEWHERE: &str = r#"atuin.config = { orgs = function(ctx)
+  return (ctx.dir:gsub("/projects/.*$", "/elsewhere/main"))
+end }"#;
+
+    /// Sends every lookup to the parent of the directory it's asked about.
+    const SENDS_TO_ITS_PARENT: &str =
+        r#"atuin.config = { orgs = function(ctx) return ctx.dir:match("^(.+)/[^/]+$") end }"#;
 
     /// Sends the lookup for a checkout to its main worktree, as `@atuinsh/git` finds it.
     const GIT_MAIN_WORKTREE: &str = r#"local git = require("@atuinsh/git")
@@ -280,9 +292,23 @@ end }"#;
         None
     )]
     #[case::a_directory_never_reaches_the_users_own_file(
-        &[("home/atuin.lua", SENDS_TO_ITSELF)],
+        &[("home/atuin.lua", SENDS_TO_ITS_PARENT)],
         "work",
         None
+    )]
+    #[case::the_directory_asked_about_leaves_it_to_the_next_file(
+        &[("home/atuin.lua", USERS), ("projects/work/atuin.lua", SENDS_TO_ITSELF)],
+        "work",
+        Some(&["user-org"][..])
+    )]
+    #[case::the_directory_sent_to_leaves_it_to_the_next_file(
+        &[
+            ("home/atuin.lua", SENDS_ELSEWHERE),
+            ("elsewhere/main/atuin.lua", SENDS_TO_ITSELF),
+            ("elsewhere/atuin.lua", ACME),
+        ],
+        "work",
+        Some(&["acme"][..])
     )]
     fn a_function_decides_for_a_directory(
         #[case] files: &[(&str, &str)],
@@ -298,19 +324,20 @@ end }"#;
         assert_eq!(orgs.as_deref(), expected);
     }
 
-    /// The user's own file can share a linked worktree's threads as its main checkout's are, wherever
-    /// the worktree is. Any other checkout is its own main worktree, which decides nothing more.
+    /// A file can share a linked worktree's threads as its main checkout's are, wherever the
+    /// worktree is. Any other checkout is its own main worktree, where the lookup already is.
     #[cfg(not(windows))]
     #[rstest]
     #[case::a_linked_worktree("feature/src", Some(&["acme"][..]))]
     #[case::a_checkout_that_sets_none("other/src", None)]
     #[case::outside_a_checkout("plain", None)]
     fn a_function_finds_the_main_worktree_with_git(
+        #[values("home/atuin.lua", "projects/atuin.lua")] file: &str,
         #[case] dir: &str,
         #[case] expected: Option<&[&str]>,
     ) {
         let tree = Tree::new(&[
-            ("home/atuin.lua", GIT_MAIN_WORKTREE),
+            (file, GIT_MAIN_WORKTREE),
             ("projects/main/atuin.lua", ACME),
             ("projects/other/atuin.lua", "atuin.config = {}"),
         ]);
@@ -365,7 +392,7 @@ end }"#;
     fn a_file_a_lookup_was_sent_to_cant_send_it_on() {
         let tree = Tree::new(&[
             ("home/atuin.lua", WORKTREES_TO_MAIN),
-            ("projects/main/atuin.lua", SENDS_TO_ITSELF),
+            ("projects/main/atuin.lua", SENDS_TO_ITS_PARENT),
         ]);
 
         let err = tree.shared_with("worktrees/feature").expect_err("a second directory");

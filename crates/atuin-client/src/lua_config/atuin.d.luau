@@ -34,9 +34,13 @@ type AtuinConfig = {
 	--- Any members of this organization will receive all threads in this project. Non-members will
 	--- not have any of their data uploaded.
 	---
-	--- A function decides for each directory. Returning a directory follows one hop, and never
-	--- reaches the user's own file. For example, your own file can share each git worktree's
-	--- threads as its main checkout's are, wherever the worktree is:
+	--- A function decides for each directory. It may return a directory instead, to take the orgs
+	--- that the projects' files at and above that directory set. The lookup follows one directory,
+	--- and never reaches your own file from there. A function that returns the directory it's asked
+	--- about leaves it to the next file, as `nil` does.
+	---
+	--- For example, a file can share each git worktree's threads as its main checkout's are,
+	--- wherever the worktree is:
 	---
 	--- ```lua
 	--- local git = require("@atuinsh/git")
@@ -49,9 +53,8 @@ type AtuinConfig = {
 	--- }
 	--- ```
 	---
-	--- `git.repo(dir)` is the checkout that holds the absolute `dir`, or `nil`. Its `root()` is the
-	--- checkout's top directory, and its `main_worktree()` is the top directory of the checkout a
-	--- linked worktree was added from, or `root()` for any other checkout.
+	--- `git.repo(dir)` is the checkout that holds the absolute `dir`, or `nil`. Its `main_worktree()`
+	--- is the checkout a linked worktree was added from, or the checkout itself.
 	orgs: Orgs?,
   --- Configure what you want to be uploaded.
 	upload: {
