@@ -196,31 +196,33 @@ mod tests {
     use super::*;
     use crate::lua_config::git::FakeGit;
 
+    // The functions below match `[/\\]`, as Windows separates a path's components with either.
+
     const ACME: &str = r#"atuin.config = { orgs = { "acme" } }"#;
     const USERS: &str = r#"atuin.config = { orgs = { "user-org" } }"#;
 
     /// Sends the lookup for a worktree, `projects/worktrees/<name>`, to the main checkout at
     /// `projects/main`.
     const WORKTREES_TO_MAIN: &str = r#"atuin.config = { orgs = function(ctx)
-  local projects = ctx.dir:match("^(.*)/worktrees/[^/]+$")
+  local projects = ctx.dir:match("^(.*)[/\\]worktrees[/\\][^/\\]+$")
   return projects and projects .. "/main"
 end }"#;
 
     /// Shares with the org named as the directory it's asked about.
     const ORG_PER_DIR: &str =
-        r#"atuin.config = { orgs = function(ctx) return { ctx.dir:match("[^/]+$") } end }"#;
+        r#"atuin.config = { orgs = function(ctx) return { ctx.dir:match("[^/\\]+$") } end }"#;
 
     /// Sends every lookup to the directory it's asked about.
     const SENDS_TO_ITSELF: &str = r"atuin.config = { orgs = function(ctx) return ctx.dir end }";
 
     /// Sends every lookup under `projects` to `elsewhere/main`, beside `projects`.
     const SENDS_ELSEWHERE: &str = r#"atuin.config = { orgs = function(ctx)
-  return (ctx.dir:gsub("/projects/.*$", "/elsewhere/main"))
+  return (ctx.dir:gsub("[/\\]projects[/\\].*$", "/elsewhere/main"))
 end }"#;
 
     /// Sends every lookup to the parent of the directory it's asked about.
     const SENDS_TO_ITS_PARENT: &str =
-        r#"atuin.config = { orgs = function(ctx) return ctx.dir:match("^(.+)/[^/]+$") end }"#;
+        r#"atuin.config = { orgs = function(ctx) return ctx.dir:match("^(.+)[/\\][^/\\]+$") end }"#;
 
     /// Sends the lookup for a checkout to its main worktree, as `@atuinsh/git` finds it.
     const GIT_MAIN_WORKTREE: &str = r#"local git = require("@atuinsh/git")

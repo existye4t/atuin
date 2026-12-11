@@ -201,7 +201,11 @@ return repo:root(), repo:main_worktree()",
     #[case::past_it(MAX_PATH_BYTES + 1, false)]
     #[case::far_past_it(1_000_000, false)]
     fn a_path_too_long_to_exist_fails(#[case] len: usize, #[case] looked_up: bool) {
-        let path = PathBuf::from(format!("/{}", "x/".repeat(len / 2)).get(..len).expect("ascii"));
+        // A temp dir is absolute on every platform, and `/` separates components on each.
+        let temp = tempfile::tempdir().expect("a temp dir");
+        let base = temp.path().to_str().expect("a UTF-8 temp dir");
+        let padded = format!("{base}{}", "/x".repeat(len / 2));
+        let path = PathBuf::from(padded.get(..len).expect("a path that long"));
 
         let repo = Checkouts::repo(&path);
 
