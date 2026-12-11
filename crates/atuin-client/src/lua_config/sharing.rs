@@ -182,6 +182,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::lua_config::git::FakeGit;
 
     const ACME: &str = r#"atuin.config = { orgs = { "acme" } }"#;
     const USERS: &str = r#"atuin.config = { orgs = { "user-org" } }"#;
@@ -199,6 +200,13 @@ end }"#;
 
     /// Sends every lookup to the directory it's asked about.
     const SENDS_TO_ITSELF: &str = r"atuin.config = { orgs = function(ctx) return ctx.dir end }";
+
+    /// Sends the lookup for a checkout to its main worktree, as `@atuinsh/git` finds it.
+    const GIT_MAIN_WORKTREE: &str = r#"local git = require("@atuinsh/git")
+atuin.config = { orgs = function(ctx)
+  local repo = git.repo(ctx.dir)
+  return repo and repo:main_worktree()
+end }"#;
 
     /// A temp dir holding the user's own config file in `home`, and their projects in `projects`.
     struct Tree(TempDir);
@@ -282,6 +290,33 @@ end }"#;
         #[case] expected: Option<&[&str]>,
     ) {
         let tree = Tree::new(files);
+
+        let orgs = tree.orgs_of(dir).expect("a lookup");
+
+        let orgs: Option<Vec<&str>> =
+            orgs.as_ref().map(|orgs| orgs.iter().map(String::as_str).collect());
+        assert_eq!(orgs.as_deref(), expected);
+    }
+
+    /// The user's own file can share a linked worktree's threads as its main checkout's are, wherever
+    /// the worktree is. Any other checkout is its own main worktree, which decides nothing more.
+    #[cfg(not(windows))]
+    #[rstest]
+    #[case::a_linked_worktree("feature/src", Some(&["acme"][..]))]
+    #[case::a_checkout_that_sets_none("other/src", None)]
+    #[case::outside_a_checkout("plain", None)]
+    fn a_function_finds_the_main_worktree_with_git(
+        #[case] dir: &str,
+        #[case] expected: Option<&[&str]>,
+    ) {
+        let tree = Tree::new(&[
+            ("home/atuin.lua", GIT_MAIN_WORKTREE),
+            ("projects/main/atuin.lua", ACME),
+            ("projects/other/atuin.lua", "atuin.config = {}"),
+        ]);
+        FakeGit::checkout(&tree.path("projects/main"));
+        FakeGit::worktree(&tree.path("projects/feature"), &tree.path("projects/main"));
+        FakeGit::checkout(&tree.path("projects/other"));
 
         let orgs = tree.orgs_of(dir).expect("a lookup");
 

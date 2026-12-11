@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, LuaOptions, LuaSerdeExt as _, StdLib, Table, Value, VmState};
 use serde::Deserialize;
+use thiserror::Error;
 
+use super::git::Git;
 use super::header::Version;
 use super::sharing::OrgsFunction;
 use super::upload::{Rules, Upload};
@@ -122,9 +124,23 @@ impl Vm {
         }
 
         env.raw_set("atuin", lua.create_table()?)?;
+        env.raw_set("require", Self::require(lua)?)?;
         Ok(env)
     }
+
+    /// The `require` a file sees, which returns atuin's modules and reads no file.
+    fn require(lua: &Lua) -> mlua::Result<Function> {
+        let git = Git::module(lua)?;
+        lua.create_function(move |_, name: String| match name.as_str() {
+            Git::NAME => Ok(git.clone()),
+            _ => Err(mlua::Error::external(NoModule(name))),
+        })
+    }
 }
+
+#[derive(Debug, Error)]
+#[error("no module is named {0:?}; a config file may require \"@atuinsh/git\"")]
+struct NoModule(String);
 
 /// What a file's config holds that serde can't read: its `upload`, and its `orgs` when that's a
 /// function.
@@ -207,11 +223,10 @@ mod tests {
     }
 
     /// A project's file comes with a repository someone else wrote, so it gets nothing that reaches
-    /// past its own values: mlua's `require` reads the disk, `print` writes to the daemon's output.
+    /// past its own values: `print` writes to the daemon's output, `os` reads the clock.
     #[rstest]
     fn a_file_reaches_nothing_but_its_values(
         #[values(
-            "require",
             "print",
             "loadstring",
             "getfenv",
@@ -283,6 +298,38 @@ mod tests {
         let loaded = Vm::load(script(bytecode));
 
         assert!(matches!(loaded, Err(LoadError::Run { .. })));
+    }
+
+    /// mlua's own `require` reads files from the disk, so a file gets atuin's modules and no other.
+    #[rstest]
+    #[case::a_relative_file(r#"require("./git")"#)]
+    #[case::a_bare_name(r#"require("git")"#)]
+    #[case::another_scope(r#"require("@atuin/git")"#)]
+    #[case::an_unknown_module(r#"require("@atuinsh/fs")"#)]
+    #[case::no_name(r"require()")]
+    #[case::a_table(r"require({})")]
+    fn a_file_requires_only_atuins_modules(#[case] require: &str) {
+        let err = run(&format!("{require} atuin.config = {{}}")).expect_err("no module");
+
+        assert!(matches!(err, LoadError::Run { .. }), "{err:?}");
+    }
+
+    #[rstest]
+    fn a_file_gets_the_same_module_each_time() {
+        let config = run(r#"local git = require("@atuinsh/git")
+local same = require("@atuinsh/git") == git and type(git.repo) == "function"
+atuin.config = { orgs = { tostring(same) } }"#);
+
+        let orgs = config.expect("a config").orgs.expect("orgs");
+        assert_eq!(orgs.iter().map(ToString::to_string).collect::<Vec<_>>(), ["true"]);
+    }
+
+    #[rstest]
+    fn a_file_cant_change_a_module() {
+        let err = run(r#"require("@atuinsh/git").repo = nil atuin.config = {}"#)
+            .expect_err("a read-only module");
+
+        assert!(matches!(err, LoadError::Run { .. }), "{err:?}");
     }
 
     #[rstest]

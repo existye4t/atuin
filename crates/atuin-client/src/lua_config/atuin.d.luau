@@ -35,15 +35,23 @@ type AtuinConfig = {
 	--- not have any of their data uploaded.
 	---
 	--- A function decides for each directory. Returning a directory follows one hop, and never
-	--- reaches the user's own file:
+	--- reaches the user's own file. For example, your own file can share each git worktree's
+	--- threads as its main checkout's are, wherever the worktree is:
 	---
 	--- ```lua
-	--- orgs = function(ctx)
-	--- 	-- ~/worktrees/<repo>/<branch> is a worktree of ~/src/<repo>.
-	--- 	local home, repo = ctx.dir:match("^(.*)/worktrees/([^/]+)/[^/]+")
-	--- 	return home and home .. "/src/" .. repo
-	--- end
+	--- local git = require("@atuinsh/git")
+	---
+	--- atuin.config = {
+	--- 	orgs = function(ctx)
+	--- 		local repo = git.repo(ctx.dir)
+	--- 		return repo and repo:main_worktree()
+	--- 	end,
+	--- }
 	--- ```
+	---
+	--- `git.repo(dir)` is the checkout that holds the absolute `dir`, or `nil`. Its `root()` is the
+	--- checkout's top directory, and its `main_worktree()` is the top directory of the checkout a
+	--- linked worktree was added from, or `root()` for any other checkout.
 	orgs: Orgs?,
   --- Configure what you want to be uploaded.
 	upload: {

@@ -10,9 +10,11 @@
 //! and by [`SharedWith`].
 //!
 //! A project's file comes with whatever repository the user cloned, and runs with no prompt, so
-//! each file runs in a Luau VM of its own that can build a table and nothing else: no files, no
-//! clock, no `require`, a few megabytes and half a second.
+//! each file runs in a Luau VM of its own that can build a table and little else: no files, no
+//! clock, a few megabytes and half a second. Its `require` returns atuin's own modules and reads no
+//! file. The one module, `@atuinsh/git`, tells the file what git checkout a directory is in.
 
+mod git;
 mod header;
 mod orgs;
 mod sharing;
